@@ -1,0 +1,16 @@
+django
+django
+django
+django
+django
+django
+psycopg-binary
+SpeechRecognition
+pydub
+transformers
+torch
+hazm
+jdatetime
+numpy
+pandas
+django
