@@ -14,3 +14,12 @@ class PatientRecord(models.Model):
 
     def __str__(self):
         return f"{self.name}____{self.visit_date}"
+
+
+class DemoVisit(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    transcript = models.TextField()
+    fields = models.JSONField()
+    mode = models.CharField(max_length=8)
+    elapsed_ms = models.PositiveIntegerField()
+    edits = models.PositiveIntegerField()
