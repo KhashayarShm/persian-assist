@@ -23,6 +23,7 @@ def extract(text):
     s = re.sub(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff\u064b-\u0652]', '', s)
     s = ' '.join(s.split())
     clean = re.sub(r'\s*[,،:؛]\s*', ' ', s)
+    clean = re.sub(r'\b[آا] *ذ *ر\b', 'آذر', clean)
     months = 'فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|اذر|دی|بهمن|اسفند'
     day = (r'(?:\d{1,2}|(?:بیست|سی)(?: و (?:یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه))?'
            r'|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|شانزده|هفده|هجده|نوزده)')
@@ -31,20 +32,45 @@ def extract(text):
         m = re.search(pattern, source)
         return m[1].strip() if m else ''
 
-    date = find(r'(?:جلسه|مراجعه|وقت) (?:بعدی|بعد)(?: برای| در| به| تاریخ)* '
-                rf'({day}(?:م|ام)? *(?:{months}))\b')
-    if date and re.match(r'\d', date) and not 1 <= int(re.match(r'\d+', date)[0]) <= 31:
+    # Only associate dates with an explicit follow-up marker.
+    marker = r'(?:جلسه|مراجعه|وقت)(?: |‌)*(?:بعدی|بعد)\b'
+    stamp = rf'(?<!\w)({day}(?:م|ام)? *(?:{months}))(?!\w)'
+    dates = []
+    for clause in re.split(r'[.!؟\n]', clean):
+        if not re.search(marker, clause) or re.search(r'لغو|نشد|نیست|منتفی|تغییر', clause):
+            continue
+        for match in re.finditer(stamp, clause):
+            left, right = clause[:match.start()], clause[match.end():]
+            if (re.search(marker + r'(?: برای| در| به| تاریخ| روز| بیمار| ایشان| مورخ)* *$', left)
+                    or re.match(r'\s*(?:برای )?' + marker, right)):
+                dates.append(match[1])
+    date = dates[0] if len(dates) == 1 else ''
+    number = re.match(r'\d+', date)
+    if number and not 1 <= int(number[0]) <= 31:
         date = ''
+
+    # A comma may delimit the name even if the following age is garbled.
+    name = find(r'\bبیمار\s+([آ-یئء]+(?: +[آ-یئء]+){1,2}?)(?=\s*(?:[،,.]|با |به |سن |\d|سی |$))', s)
+    age = find(r'(?<!\w)(\d{1,3}|سی و پنج) سال')
+    complaint = find(r'\bشکایت از (.+?)(?= شماره| موقعیت| فک| مراجعه|[،,.]|$)', s)
+    if not complaint:
+        complaint = find(r'\bبا شکایت (درد دندان)\b', clean)
     return dict(
-        name=find(r'بیمار\s+([آ-یئء]+(?: +[آ-یئء]+){1,2}?)(?=[،,. ]*(?:با |به |سن |[۰-۹0-9]|سی |$))', s),
-        age=find(r'(\d{1,3}|سی و پنج) سال'),
+        name=name,
+        age=age,
         tooth=find(r'(?:دندان (?:موقعیت )?(?:شماره )?|موقعیت شماره )(\d{1,2}|شش|شیش)(?!\d)'),
         position=find(r'(فک (?:پایین|بالا)(?: سمت)? (?:راست|چپ))'),
-        complaint=find(r'شکایت از (.+?)(?= شماره| موقعیت| فک| مراجعه|[،,.]|$)', s),
+        complaint=complaint,
         diagnosis=find(r'(پوسیدگی(?: عمیق| سطحی)?) تشخیص داده شد(?!ه|نی)'),
         treatment=find(r'(درمان ریشه|عصب کشی|ترمیم|جرم گیری) انجام شد(?!ه|نی)'),
         date=date,
     )
+
+
+def date_hint(text):
+    """Offer a review-only suggestion for a homophone of آذر."""
+    candidate, count = re.subn(r'(?<![^\W\d_])[آا][زضظ]ر\b', 'آذر', text)
+    return extract(candidate)['date'] if count == 1 else ''
 
 
 @lru_cache(maxsize=1)
@@ -80,7 +106,9 @@ def draft(request):
         return JsonResponse({'error': 'پردازش ناموفق بود. فایل، FFmpeg و بارگیری مدل را بررسی کنید.'}, status=422)
     if not text:
         return JsonResponse({'error': 'گفتاری شناسایی نشد.'}, status=422)
-    return JsonResponse({'text': text, 'fields': extract(text)})
+    fields = extract(text)
+    return JsonResponse({'text': text, 'fields': fields,
+                         'date_hint': date_hint(text) if not fields['date'] else ''})
 
 
 @require_POST
