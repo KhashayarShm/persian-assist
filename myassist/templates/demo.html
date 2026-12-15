@@ -27,6 +27,7 @@ button:disabled{opacity:.5;cursor:default}
 <b>بازبینی پیش‌نویس</b>
 <label id="raw">متن شناسایی‌شده<textarea name="transcript" readonly rows="3"></textarea></label>
 <div class="grid">{% for key,label in labels.items %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {% if key == 'name' %}required{% endif %}></label>{% endfor %}</div>
+<p id="dateHint" hidden><button type="button" class="alt" id="acceptDate"></button></p>
 <small>استخراج قاعده‌محور است. موارد ناقص یا اشتباه را با گفته‌های گوینده تطبیق دهید.</small>
 <p><label><input type="checkbox" required name="confirm" value="yes"> رکورد آزمایشی را بررسی کردم.</label></p>
 <button id="submitBtn">تأیید و ذخیره</button>
@@ -68,7 +69,24 @@ voice.onclick=async()=>{
         const draft=await post('/draft/',data)
         form.elements.transcript.value=draft.text
         for(const [k,v] of Object.entries(draft.fields)) form.elements.namedItem(k).value=v
-        form.hidden=false;say('پیش‌نویس آماده است. هنوز چیزی ذخیره نشده است.')
+        if(draft.date_hint){
+          const field=form.elements.namedItem('date')
+          el('dateHint').hidden=false
+          el('acceptDate').textContent='اگر منظور گوینده «'+draft.date_hint+'» بود، این تاریخ را وارد کن'
+          el('acceptDate').onclick=()=>{
+            field.value=draft.date_hint
+            field.dispatchEvent(new Event('input',{bubbles:true}))
+          }
+          field.oninput=()=>{el('dateHint').hidden=!!field.value}
+        }
+        const refresh=()=>{
+        const blanks=[...form.querySelectorAll('.grid input')].filter(x=>!x.value.trim())
+        const missing=blanks.map(x=>x.labels[0].textContent.trim()).join('، ')
+        form.hidden=false
+        say((missing?'نیاز به تکمیل یا بررسی دستی — '+missing:'همه فیلدها پر شده‌اند. درستی آن‌ها را بررسی کنید.')+' · هنوز ذخیره نشده است.')
+        }
+        refresh()
+        form.querySelector('.grid').oninput=()=>{form.elements.namedItem('confirm').checked=false;refresh()}
       }catch(e){say(e.message+' — شروع دوباره را بزنید.')}
     }
     recorder.start();begin('voice');voice.disabled=false;voice.textContent='توقف و پردازش'
