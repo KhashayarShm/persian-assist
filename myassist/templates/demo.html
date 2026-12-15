@@ -26,6 +26,12 @@ button:disabled{opacity:.5;cursor:default}
 <section>
 <b>بازبینی پیش‌نویس</b>
 <label id="raw">متن شناسایی‌شده<textarea name="transcript" readonly rows="3"></textarea></label>
+<div id="ai" hidden>
+<audio id="playback" controls style="display:block;width:100%;margin:12px 0"></audio>
+<button type="button" class="alt" id="compare">مقایسه با Qwen محلی</button>
+<small id="feedback" role="status">نام، شماره‌ها و تاریخ را با صدای اصلی تطبیق دهید.</small>
+<div id="choices"></div>
+</div>
 <div class="grid">{% for key,label in labels.items %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {% if key == 'name' %}required{% endif %}></label>{% endfor %}</div>
 <p id="dateHint" hidden><button type="button" class="alt" id="acceptDate"></button></p>
 <small>استخراج قاعده‌محور است. موارد ناقص یا اشتباه را با گفته‌های گوینده تطبیق دهید.</small>
@@ -65,9 +71,10 @@ voice.onclick=async()=>{
       voice.disabled=true;voice.textContent='پایان ضبط';say('در حال تبدیل صدا روی همین دستگاه…')
       const data=new FormData(form)
       data.set('audio',new Blob(chunks,{type:recorder.mimeType}),'clip.webm')
+      el('playback').src=URL.createObjectURL(data.get('audio'))
       try{
         const draft=await post('/draft/',data)
-        form.elements.transcript.value=draft.text
+        form.elements.transcript.value=draft.text;el('ai').hidden=false
         for(const [k,v] of Object.entries(draft.fields)) form.elements.namedItem(k).value=v
         if(draft.date_hint){
           const field=form.elements.namedItem('date')
@@ -93,7 +100,37 @@ voice.onclick=async()=>{
     say('در حال ضبط…');timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},60000)
   }catch(e){stream?.getTracks().forEach(t=>t.stop());say('دسترسی میکروفون و مرورگر را بررسی کنید.');voice.disabled=manual.disabled=false}
 }
+el('compare').onclick=async()=>{
+  const btn=el('compare'), feedback=el('feedback'), choices=el('choices')
+  btn.disabled=el('submitBtn').disabled=true
+  choices.replaceChildren()
+  feedback.textContent='در حال بررسی متن با مدل محلی…'
+  const data=new FormData()
+  data.set('csrfmiddlewaretoken',form.elements.csrfmiddlewaretoken.value)
+  data.set('transcript',form.elements.transcript.value)
+  try{
+    const {suggestions}=await post('/suggest/',data)
+    for(const [key,item] of Object.entries(suggestions)){
+      const field=form.elements.namedItem(key)
+      if(!field || field.value===item.value) continue
+      const box=document.createElement('p'), accept=document.createElement('button')
+      accept.type='button';accept.className='alt'
+      accept.textContent='استفاده برای '+item.label+' — '+item.value
+      accept.onclick=()=>{
+        field.value=item.value
+        field.dispatchEvent(new Event('input',{bubbles:true}))
+        box.remove()
+        if(!choices.childElementCount) feedback.textContent='فرم را پیش از ذخیره بازبینی کنید.'
+      }
+      box.append(accept,document.createElement('br'),document.createTextNode(item.context))
+      choices.append(box)
+    }
+    feedback.textContent=choices.childElementCount?'فقط پیشنهادهای متفاوت نمایش داده شده‌اند. با متن و صدا مقایسه کنید.':'پیشنهاد متفاوتی پیدا نشد. فرم را بررسی کنید.'
+  }catch(e){feedback.textContent=e.message+' فرم دستی همچنان فعال است.'}
+  finally{btn.disabled=el('submitBtn').disabled=false}
+}
 form.onsubmit=async e=>{
+  if(el('submitBtn').disabled){e.preventDefault();return}
   e.preventDefault()
   const data=new FormData(form), elapsed=Math.round(performance.now()-start)
   data.set('elapsed',elapsed);data.set('mode',mode);el('submitBtn').disabled=true
