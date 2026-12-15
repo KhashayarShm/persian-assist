@@ -1,0 +1,89 @@
+<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Persian Assist | ثبت آزمایشی</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f3fa;color:#292344;font:16px/1.9 Tahoma,sans-serif;margin:4vh auto;width:min(94%,840px)}
+header,.buttons{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+b{color:#5d42af}section{background:white;border:1px solid #e6e1f3;border-radius:22px;padding:4%;margin:16px 0}
+h1{font-size:25px;margin:12px 0}small{color:#665b7d}
+button,input,textarea{font:inherit;border:1px solid #dcd7ea;border-radius:12px;padding:9px 14px;background:#faf9ff;color:inherit}
+input:not([type=checkbox]),textarea{width:100%;display:block}
+button{cursor:pointer;background:#593ca5;color:white;border:0}
+button:disabled{opacity:.5;cursor:default}
+.alt{background:#ede8fc;color:#492d90}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:16px 0}
+#status{color:#12675d;font-weight:bold}a{color:#593ca5}label{font-size:15px}
+</style>
+<header><b dir="ltr">KhashayarHub  /  Persian Assist</b><small>نسخه نمایشی · فقط اطلاعات ساختگی</small></header>
+<h1>ثبت یادداشت دندانپزشک</h1>
+<section>
+<div class="buttons"><button id="voice">شروع ضبط</button><button id="manual" class="alt">شروع ثبت دستی</button>
+<a href="/">شروع دوباره</a></div>
+<p id="status" role="status">زمان‌سنج با شروع ثبت فعال می‌شود. حداکثر ضبط ۶۰ ثانیه است.</p>
+<small>بار اول ممکن است دانلود مدل چند دقیقه طول بکشد. قبل از سنجش، یک بار آزمایشی اجرا کنید.</small>
+</section>
+<form hidden id="review">{% csrf_token %}
+<section>
+<b>بازبینی پیش‌نویس</b>
+<label id="raw">متن شناسایی‌شده<textarea name="transcript" readonly rows="3"></textarea></label>
+<div class="grid">{% for key,label in labels.items %}<label>{{ label }}<input name="{{ key }}" maxlength="200" {% if key == 'name' %}required{% endif %}></label>{% endfor %}</div>
+<small>استخراج قاعده‌محور است. موارد ناقص یا اشتباه را با گفته‌های گوینده تطبیق دهید.</small>
+<p><label><input type="checkbox" required name="confirm" value="yes"> رکورد آزمایشی را بررسی کردم.</label></p>
+<button id="submitBtn">تأیید و ذخیره</button>
+</section></form>
+<script>
+const el=id=>document.getElementById(id), form=el('review'), voice=el('voice'), manual=el('manual')
+const say=msg=>el('status').textContent=msg
+let mode, start, recorder, timer
+async function post(path,data){
+  const res=await fetch(path,{method:'POST',body:data})
+  if(!res.headers.get('content-type')?.includes('application/json')) throw Error('پاسخ سرور نامعتبر است. ترمینال را بررسی کنید.')
+  const result=await res.json()
+  if(!res.ok) throw Error(result.error)
+  return result
+}
+function begin(m){
+  mode=m; start=performance.now(); manual.disabled=true
+  el('raw').hidden=m==='manual'
+}
+manual.onclick=()=>{
+  begin('manual');voice.disabled=true;form.hidden=false
+  say('زمان ثبت دستی تا تأیید محاسبه می‌شود.')
+}
+voice.onclick=async()=>{
+  if(recorder?.state==='recording'){recorder.stop();return}
+  let stream
+  voice.disabled=manual.disabled=true
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true})
+    recorder=new MediaRecorder(stream)
+    const chunks=[]
+    recorder.ondataavailable=e=>chunks.push(e.data)
+    recorder.onstop=async()=>{
+      clearTimeout(timer);stream.getTracks().forEach(t=>t.stop())
+      voice.disabled=true;voice.textContent='پایان ضبط';say('در حال تبدیل صدا روی همین دستگاه…')
+      const data=new FormData(form)
+      data.set('audio',new Blob(chunks,{type:recorder.mimeType}),'clip.webm')
+      try{
+        const draft=await post('/draft/',data)
+        form.elements.transcript.value=draft.text
+        for(const [k,v] of Object.entries(draft.fields)) form.elements.namedItem(k).value=v
+        form.hidden=false;say('پیش‌نویس آماده است. هنوز چیزی ذخیره نشده است.')
+      }catch(e){say(e.message+' — شروع دوباره را بزنید.')}
+    }
+    recorder.start();begin('voice');voice.disabled=false;voice.textContent='توقف و پردازش'
+    say('در حال ضبط…');timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},60000)
+  }catch(e){stream?.getTracks().forEach(t=>t.stop());say('دسترسی میکروفون و مرورگر را بررسی کنید.');voice.disabled=manual.disabled=false}
+}
+form.onsubmit=async e=>{
+  e.preventDefault()
+  const data=new FormData(form), elapsed=Math.round(performance.now()-start)
+  data.set('elapsed',elapsed);data.set('mode',mode);el('submitBtn').disabled=true
+  try{
+    const row=await post('/save/',data)
+    for(const input of form.elements)input.disabled=true
+    say('رکورد '+row.id+' ذخیره شد · زمان تا تأیید '+(elapsed/1000).toFixed(1)+' ثانیه'+(mode==='voice'?' · فیلدهای تغییر یافته '+row.edits:''))
+    scrollTo(0,0)
+  }catch(e){say(e.message);el('submitBtn').disabled=false;scrollTo(0,0)}
+}
+</script></html>
