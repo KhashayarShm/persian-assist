@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 import subprocess
 from functools import lru_cache
 from tempfile import TemporaryDirectory
@@ -17,19 +18,32 @@ LABELS = dict(name='نام بیمار', age='سن', tooth='شماره دندان
 
 def extract(text):
     """Limited demo grammar. Preserve the transcript for human review."""
-    s = ' '.join(text.replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ').split())
-    def find(pattern):
-        m = re.search(pattern, s)
+    s = unicodedata.normalize("NFC", text).replace("ي", "ی").replace("ك", "ک")
+    s = re.sub(r'[\u200b\u200c\u200d]', ' ', s)
+    s = re.sub(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff\u064b-\u0652]', '', s)
+    s = ' '.join(s.split())
+    clean = re.sub(r'\s*[,،:؛]\s*', ' ', s)
+    months = 'فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|اذر|دی|بهمن|اسفند'
+    day = (r'(?:\d{1,2}|(?:بیست|سی)(?: و (?:یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه))?'
+           r'|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|شانزده|هفده|هجده|نوزده)')
+
+    def find(pattern, source=clean):
+        m = re.search(pattern, source)
         return m[1].strip() if m else ''
+
+    date = find(r'(?:جلسه|مراجعه|وقت) (?:بعدی|بعد)(?: برای| در| به| تاریخ)* '
+                rf'({day}(?:م|ام)? *(?:{months}))\b')
+    if date and re.match(r'\d', date) and not 1 <= int(re.match(r'\d+', date)[0]) <= 31:
+        date = ''
     return dict(
-        name=find(r'بیمار\s+([آ-یئء]+(?: +[آ-یئء]+){1,2}?)(?=[،,. ]*(?:با |به |سن |[۰-۹0-9]|سی |$))'),
+        name=find(r'بیمار\s+([آ-یئء]+(?: +[آ-یئء]+){1,2}?)(?=[،,. ]*(?:با |به |سن |[۰-۹0-9]|سی |$))', s),
         age=find(r'(\d{1,3}|سی و پنج) سال'),
-        tooth=find(r'دندان (?:شماره )?(\d{1,2}|شش|شیش)(?!\d)'),
+        tooth=find(r'(?:دندان (?:موقعیت )?(?:شماره )?|موقعیت شماره )(\d{1,2}|شش|شیش)(?!\d)'),
         position=find(r'(فک (?:پایین|بالا)(?: سمت)? (?:راست|چپ))'),
-        complaint=find(r'شکایت از (.+?)(?= شماره| فک| مراجعه|[،,.]|$)'),
+        complaint=find(r'شکایت از (.+?)(?= شماره| موقعیت| فک| مراجعه|[،,.]|$)', s),
         diagnosis=find(r'(پوسیدگی(?: عمیق| سطحی)?) تشخیص داده شد(?!ه|نی)'),
         treatment=find(r'(درمان ریشه|عصب کشی|ترمیم|جرم گیری) انجام شد(?!ه|نی)'),
-        date=find(r'(?:جلسه بعدی|مراجعه بعدی|وقت بعدی) (?:برای |در |به |تاریخ )*(.{1,24}? (?:فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند))'),
+        date=date,
     )
 
 
