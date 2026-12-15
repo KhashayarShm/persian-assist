@@ -87,7 +87,23 @@ def transcribe(upload):
         subprocess.run(['ffmpeg', '-v', 'error', '-protocol_whitelist', 'pipe',
                         '-i', 'pipe:0', '-t', '60', '-vn', '-ac', '1', '-ar', '16000', str(wav)],
                        input=upload.read(), timeout=20, check=True, stderr=subprocess.PIPE)
-        segments, _ = engine().transcribe(str(wav), language='fa', vad_filter=True)
+        segments, info = engine().transcribe(
+            str(wav),
+            language="fa",
+            task="transcribe",
+            beam_size=5,
+            temperature=0.0,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=(
+                "گزارش معاینه دندانپزشکی. "
+                "نام بیمار، سن، شماره دندان، فک پایین، "
+                "فک بالا، سمت راست، سمت چپ، "
+                "پوسیدگی عمیق، درمان ریشه، عصب کشی، "
+                "ترمیم، جرم گیری، ایمپلنت، "
+                "تاریخ مراجعه بعدی."
+            )
+            )
         return ' '.join(seg.text.strip() for seg in segments).strip()
 
 
@@ -102,8 +118,24 @@ def draft(request):
         return JsonResponse({'error': 'فایل صوتی تا ۱۰ مگابایت انتخاب کنید.'}, status=400)
     try:
         text = transcribe(clip)
-    except (subprocess.SubprocessError, OSError, RuntimeError, ImportError, ValueError):
-        return JsonResponse({'error': 'پردازش ناموفق بود. فایل، FFmpeg و بارگیری مدل را بررسی کنید.'}, status=422)
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        RuntimeError,
+        ImportError,
+        ValueError
+    ) as e:
+        import traceback
+
+        traceback.print_exc()
+
+        if isinstance(e, subprocess.CalledProcessError):
+            print("FFmpeg Error:", e.stderr.decode(errors="replace"))
+
+        return JsonResponse(
+            {"error": "خطا در پردازش صوت؛ ترمینال را بررسی کنید."},
+            status=422
+        )
     if not text:
         return JsonResponse({'error': 'گفتاری شناسایی نشد.'}, status=422)
     fields = extract(text)
