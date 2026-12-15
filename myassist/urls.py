@@ -1,8 +1,9 @@
-from . import views
 from django.urls import path
+from . import demo
 
 app_name = 'myassist'
 urlpatterns = [
-    path('', views.process_audio, name='index'),
-    path('record/', views.show_patient, name='record'),
+    path('', demo.home, name='index'),
+    path('draft/', demo.draft, name='draft'),
+    path('save/', demo.save, name='save'),
 ]
