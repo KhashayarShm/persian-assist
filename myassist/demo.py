@@ -2,6 +2,8 @@ import os
 import re
 import unicodedata
 import subprocess
+import logging
+from threading import Lock
 from functools import lru_cache
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -73,12 +75,17 @@ def date_hint(text):
     return extract(candidate)['date'] if count == 1 else ''
 
 
+_inference_lock = Lock()
+_cpu_fallback = False
+logger = logging.getLogger(__name__)
+
+
 @lru_cache(maxsize=1)
 def engine():
     from faster_whisper import WhisperModel
-    device = os.getenv('WHISPER_DEVICE', 'cpu')
+    device = 'cpu' if _cpu_fallback else os.getenv('WHISPER_DEVICE', 'cpu')
     return WhisperModel(os.getenv('WHISPER_MODEL', 'small'), device=device,
-                        compute_type='float16' if device == 'cuda' else 'int8')
+                        compute_type=os.getenv('WHISPER_COMPUTE', 'float16') if device == 'cuda' else 'int8')
 
 
 def transcribe(upload):
@@ -87,24 +94,46 @@ def transcribe(upload):
         subprocess.run(['ffmpeg', '-v', 'error', '-protocol_whitelist', 'pipe',
                         '-i', 'pipe:0', '-t', '60', '-vn', '-ac', '1', '-ar', '16000', str(wav)],
                        input=upload.read(), timeout=20, check=True, stderr=subprocess.PIPE)
-        segments, info = engine().transcribe(
-            str(wav),
-            language="fa",
-            task="transcribe",
-            beam_size=5,
-            temperature=0.0,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            initial_prompt=(
-                "گزارش معاینه دندانپزشکی. "
-                "نام بیمار، سن، شماره دندان، فک پایین، "
-                "فک بالا، سمت راست، سمت چپ، "
-                "پوسیدگی عمیق، درمان ریشه، عصب کشی، "
-                "ترمیم، جرم گیری، ایمپلنت، "
-                "تاریخ مراجعه بعدی."
-            )
-            )
-        return ' '.join(seg.text.strip() for seg in segments).strip()
+        return _run_whisper(wav)
+
+
+def _run_whisper(wav):
+    global _cpu_fallback
+    with _inference_lock:
+        beam = int(os.getenv('WHISPER_BEAM', '5'))
+        try:
+            return _decode(wav, beam)
+        except RuntimeError as exc:
+            message = str(exc).lower()
+            if (_cpu_fallback or os.getenv('WHISPER_DEVICE') != 'cuda'
+                    or 'cuda' not in message or 'out of memory' not in message):
+                raise
+        # The exception and its generator frames have left scope.
+        engine.cache_clear()
+        _cpu_fallback = True
+        logger.warning('Whisper CUDA OOM: retrying on CPU int8 until server restart')
+        return _decode(wav, 1)
+
+
+def _decode(wav, beam):
+    segments, _ = engine().transcribe(
+        str(wav),
+        language="fa",
+        task="transcribe",
+        beam_size=beam,
+        temperature=0.0,
+        vad_filter=False,
+        condition_on_previous_text=False,
+        initial_prompt=(
+            "گزارش معاینه دندانپزشکی. "
+            "نام بیمار، سن، شماره دندان، فک پایین، "
+            "فک بالا، سمت راست، سمت چپ، "
+            "پوسیدگی عمیق، درمان ریشه، عصب کشی، "
+            "ترمیم، جرم گیری، ایمپلنت، "
+            "تاریخ مراجعه بعدی."
+        )
+    )
+    return ' '.join(seg.text.strip() for seg in segments).strip()
 
 
 def home(request):
@@ -161,3 +190,4 @@ def save(request):
     row = DemoVisit.objects.create(fields=fields, transcript=text, mode=mode,
                                    elapsed_ms=elapsed, edits=edits)
     return JsonResponse({'id': row.pk, 'edits': edits})
+
